@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pose Classifier</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}" />
+</head>
+<body>
+
+<div class="container">
+    <h1>🧠 Pose Classifier</h1>
+    <p class="subtitle">Push‑up · Pull‑up · Squat · Lateral · Shoulder</p>
+
+    <div class="video-wrapper">
+        <video id="video" autoplay playsinline></video>
+        <div id="overlay">
+            <div id="label">⏳ Loading...</div>
+            <div id="confidence">Keyakinan: --</div>
+            <div id="model">Model: MLP</div>
+        </div>
+    </div>
+
+    <div class="controls">
+        <button onclick="switchModel('svm')">🔵 SVM</button>
+        <button onclick="switchModel('mlp')">🟢 MLP</button>
+        <button id="btnCam" onclick="toggleCamera()">📷 Mulai Kamera</button>
+    </div>
+
+    <div class="status" id="status">Klik tombol kamera untuk mulai.</div>
+    <div class="footer">✨ Model Optimal · MediaPipe · Flask</div>
+</div>
+
+<script>
+    // ===== DOM =====
+    const video = document.getElementById('video');
+    const btnCam = document.getElementById('btnCam');
+    const status = document.getElementById('status');
+    const labelEl = document.getElementById('label');
+    const confEl = document.getElementById('confidence');
+    const modelEl = document.getElementById('model');
+
+    let stream = null;
+    let running = false;
+    let interval = null;
+
+    // ===== KAMERA =====
+    async function toggleCamera() {
+        if (running) {
+            stopCamera();
+            btnCam.textContent = '📷 Mulai Kamera';
+            btnCam.classList.remove('active');
+            return;
+        }
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({
+                video: { facingMode: 'user', width: 1280, height: 720 }
+            });
+            video.srcObject = stream;
+            await video.play();
+            running = true;
+            btnCam.textContent = '⏹ Stop';
+            btnCam.classList.add('active');
+            status.textContent = '✅ Kamera aktif';
+            // Prediksi tiap 150ms
+            interval = setInterval(() => {
+                if (running) predictFrame();
+            }, 150);
+        } catch (err) {
+            alert('Gagal akses kamera: ' + err.message);
+            status.textContent = '❌ ' + err.message;
+        }
+    }
+
+    function stopCamera() {
+        running = false;
+        clearInterval(interval);
+        if (stream) {
+            stream.getTracks().forEach(t => t.stop());
+            stream = null;
+        }
+        video.srcObject = null;
+        labelEl.textContent = '⏸ Berhenti';
+        labelEl.style.color = '#888';
+        confEl.textContent = 'Keyakinan: --';
+        status.textContent = 'Kamera dihentikan.';
+    }
+
+    // ===== PREDIKSI =====
+    async function predictFrame() {
+        const canvas = document.createElement('canvas');
+        canvas.width = video.videoWidth || 640;
+        canvas.height = video.videoHeight || 480;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const imageData = canvas.toDataURL('image/jpeg', 0.9);
+
+        try {
+            const res = await fetch('/predict', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ image: imageData })
+            });
+            const data = await res.json();
+
+            if (data.error) {
+                labelEl.textContent = '⏳ ' + data.error;
+                labelEl.style.color = '#f1c40f';
+                confEl.textContent = 'Keyakinan: --';
+                status.textContent = '⏳ ' + data.error;
+                return;
+            }
+
+            labelEl.textContent = data.label;
+            confEl.textContent = `Keyakinan: ${(data.confidence * 100).toFixed(1)}%`;
+            modelEl.textContent = `Model: ${data.model}`;
+
+            // Warna berdasarkan keyakinan
+            const color = data.confidence > 0.75 ? '#2ecc71' :
+                          data.confidence > 0.6  ? '#f1c40f' : '#e74c3c';
+            labelEl.style.color = color;
+            status.textContent = `✅ Deteksi: ${data.label}`;
+        } catch (err) {
+            console.error('Prediction error:', err);
+            status.textContent = '❌ Error koneksi ke server.';
+        }
+    }
+
+    // ===== SWITCH MODEL =====
+    async function switchModel(type) {
+        try {
+            const res = await fetch(`/switch/${type}`, { method: 'POST' });
+            const data = await res.json();
+            if (data.model) {
+                modelEl.textContent = `Model: ${data.model}`;
+                status.textContent = `🔄 Beralih ke ${data.model}`;
+            }
+        } catch (err) {
+            console.error('Switch error:', err);
+        }
+    }
+
+    // Bersih-bersih saat tutup tab
+    window.addEventListener('beforeunload', () => {
+        clearInterval(interval);
+        if (stream) stream.getTracks().forEach(t => t.stop());
+    });
+</script>
+</body>
+</html>
